@@ -1,0 +1,18 @@
+{
+  "name": "Python期末刷题",
+  "short_name": "Python刷题",
+  "description": "高级语言程序设计（Python）期末刷题与模拟考试",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#17233b",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
