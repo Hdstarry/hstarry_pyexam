@@ -1,4 +1,4 @@
-const CACHE_NAME = "python-practice-v1";
+const CACHE_NAME = "python-practice-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
