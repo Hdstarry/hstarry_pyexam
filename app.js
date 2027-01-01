@@ -9,19 +9,25 @@ const state = {
   pyodide: null,
   pyodideLoading: false,
   exam: null,
+  examAnswers: {},
   examTimer: null
 };
 
 const defaultData = () => ({
   completed: [],
-  drafts: {},
   code: {},
   stdin: {}
 });
 
 function loadData() {
   try {
-    return { ...defaultData(), ...JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") };
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const restored = { ...defaultData(), ...stored };
+    if (Object.prototype.hasOwnProperty.call(restored, "drafts")) {
+      delete restored.drafts;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(restored));
+    }
+    return restored;
   } catch {
     return defaultData();
   }
@@ -31,6 +37,10 @@ let data = loadData();
 
 const el = {
   questionList: document.getElementById("questionList"),
+  questionDrawer: document.getElementById("questionDrawer"),
+  questionToggle: document.getElementById("questionToggle"),
+  questionToggleLabel: document.getElementById("questionToggleLabel"),
+  drawerBackdrop: document.getElementById("drawerBackdrop"),
   detailPanel: document.getElementById("detailPanel"),
   listTitle: document.getElementById("listTitle"),
   listSummary: document.getElementById("listSummary"),
@@ -111,6 +121,19 @@ function renderList() {
   });
 }
 
+function setDrawerOpen(open) {
+  el.questionDrawer.classList.toggle("open", open);
+  el.questionDrawer.setAttribute("aria-hidden", String(!open));
+  el.questionDrawer.inert = !open;
+  el.questionToggle.setAttribute("aria-expanded", String(open));
+  el.drawerBackdrop.hidden = !open;
+  document.body.classList.toggle("drawer-open", open);
+  if (open) {
+    const activeCard = el.questionList.querySelector(".question-card.active");
+    if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
+  }
+}
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -121,7 +144,10 @@ function escapeHtml(value) {
 
 function selectQuestion(id) {
   state.selectedId = id;
+  const q = window.QUESTION_BANK.find((item) => item.id === id);
+  if (q) el.questionToggleLabel.textContent = `${q.section === "基础题" ? "基础" : "进阶"} ${q.number}`;
   renderList();
+  setDrawerOpen(false);
   renderDetail(id);
 }
 
@@ -129,7 +155,6 @@ function renderDetail(id) {
   const q = window.QUESTION_BANK.find((item) => item.id === id);
   if (!q) return;
   const isCompleted = data.completed.includes(id);
-  const draft = data.drafts[id] || "";
   const code = data.code[id] !== undefined ? data.code[id] : q.starter;
   const stdin = data.stdin[id] || "";
 
@@ -159,11 +184,7 @@ function renderDetail(id) {
         </div>
       </section>
 
-      <section class="answer-card">
-        <div class="answer-side">
-          <h3>我的答案草稿</h3>
-          <textarea class="draft-input" data-id="${id}" spellcheck="false" placeholder="在这里记录解题思路或答案...">${escapeHtml(draft)}</textarea>
-        </div>
+      <section class="answer-card answer-only">
         <div class="answer-side answer-reveal-side">
           <button class="reveal-answer" type="button" data-id="${id}">显示参考答案与解析</button>
           <div class="answer-reference" hidden>
@@ -216,12 +237,6 @@ function bindDetailEvents(id) {
     const shown = reference.hidden;
     reference.hidden = !shown;
     revealButton.textContent = shown ? "隐藏参考答案与解析" : "显示参考答案与解析";
-  });
-
-  const draft = document.querySelector(".draft-input");
-  draft.addEventListener("input", () => {
-    data.drafts[id] = draft.value;
-    saveData();
   });
 
   const code = document.querySelector(".code-editor");
@@ -357,7 +372,20 @@ document.querySelectorAll(".nav-item").forEach((button) => {
     button.classList.add("active");
     state.view = button.dataset.view;
     renderList();
+    setDrawerOpen(true);
   });
+});
+
+el.questionToggle.addEventListener("click", () => {
+  setDrawerOpen(!el.questionDrawer.classList.contains("open"));
+});
+document.getElementById("drawerClose").addEventListener("click", () => setDrawerOpen(false));
+el.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && el.questionDrawer.classList.contains("open")) {
+    setDrawerOpen(false);
+    el.questionToggle.focus();
+  }
 });
 
 el.searchInput.addEventListener("input", () => {
@@ -371,12 +399,12 @@ el.difficultyFilter.addEventListener("change", () => {
 });
 
 document.getElementById("resetData").addEventListener("click", () => {
-  if (!confirm("确定要清空完成状态和所有草稿吗？")) return;
+  if (!confirm("确定要清空完成状态和已保存的代码、输入内容吗？")) return;
   data = defaultData();
   localStorage.removeItem(STORAGE_KEY);
   state.selectedId = null;
   el.detailPanel.innerHTML = `
-    <div class="empty-detail"><div class="empty-icon">PY</div><h3>选择一道题开始练习</h3><p>左侧题目支持搜索和进度记录</p></div>
+    <div class="empty-detail"><div class="empty-icon">PY</div><h3>选择一道题开始练习</h3><p>点击顶部“选题”打开题目列表</p></div>
   `;
   renderList();
   updateCounts();
@@ -398,6 +426,7 @@ function startExam() {
     selectedId: chosen[0].id,
     endAt: Date.now() + 45 * 60 * 1000
   };
+  state.examAnswers = {};
   localStorage.setItem(EXAM_KEY, JSON.stringify(state.exam));
   el.examOverlay.hidden = false;
   renderExam();
@@ -409,6 +438,7 @@ function loadExam() {
     const exam = JSON.parse(localStorage.getItem(EXAM_KEY) || "null");
     if (exam && exam.ids && exam.endAt > Date.now()) {
       state.exam = exam;
+      state.examAnswers = {};
       el.examOverlay.hidden = false;
       renderExam();
       startExamTimer();
@@ -438,7 +468,7 @@ function renderExam() {
   });
 
   const q = window.QUESTION_BANK.find((item) => item.id === state.exam.selectedId);
-  const draft = data.drafts["exam:" + q.id] || "";
+  const answer = state.examAnswers[q.id] || "";
   el.examWork.innerHTML = `
     <div class="detail-content">
       <div class="detail-head">
@@ -460,15 +490,14 @@ function renderExam() {
       <section class="answer-card">
         <div class="answer-side">
           <h3>答题区</h3>
-          <textarea class="exam-draft" spellcheck="false" placeholder="在这里作答...">${escapeHtml(draft)}</textarea>
+          <textarea class="exam-answer" spellcheck="false" placeholder="在这里作答...">${escapeHtml(answer)}</textarea>
         </div>
       </section>
     </div>
   `;
-  const examDraft = el.examWork.querySelector(".exam-draft");
-  examDraft.addEventListener("input", () => {
-    data.drafts["exam:" + q.id] = examDraft.value;
-    saveData();
+  const examAnswer = el.examWork.querySelector(".exam-answer");
+  examAnswer.addEventListener("input", () => {
+    state.examAnswers[q.id] = examAnswer.value;
   });
 }
 
@@ -487,16 +516,17 @@ function startExamTimer() {
 }
 
 function submitExam(expired = false) {
-  if (!expired && !confirm("确认交卷？交卷后可查看本次答题草稿。")) return;
+  if (!expired && !confirm("确认交卷？")) return;
   if (state.examTimer) clearInterval(state.examTimer);
   const questionCount = state.exam ? state.exam.ids.length : 0;
   const answered = state.exam
-    ? state.exam.ids.filter((id) => (data.drafts["exam:" + id] || "").trim()).length
+    ? state.exam.ids.filter((id) => (state.examAnswers[id] || "").trim()).length
     : 0;
   el.examOverlay.hidden = true;
   localStorage.removeItem(EXAM_KEY);
   state.exam = null;
-  alert(`${expired ? "考试时间已到！" : "交卷成功！"}\n本次共 ${questionCount} 题，已作答 ${answered} 题。\n答题草稿已保留在本地。`);
+  state.examAnswers = {};
+  alert(`${expired ? "考试时间已到！" : "交卷成功！"}\n本次共 ${questionCount} 题，已作答 ${answered} 题。`);
 }
 
 document.getElementById("startExam").addEventListener("click", () => {

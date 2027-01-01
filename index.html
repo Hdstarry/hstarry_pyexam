@@ -48,6 +48,10 @@
 
   <main class="main">
     <header class="topbar">
+      <button class="question-toggle" id="questionToggle" type="button" aria-expanded="false" aria-controls="questionDrawer">
+        <span aria-hidden="true">☰</span>
+        <span id="questionToggleLabel">选题</span>
+      </button>
       <label class="search-box">
         <span aria-hidden="true">⌕</span>
         <input id="searchInput" type="search" placeholder="搜索题目、知识点或题号" autocomplete="off">
@@ -59,18 +63,22 @@
     </header>
 
     <section class="content">
-      <div class="list-panel">
+      <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+      <div class="list-panel question-drawer" id="questionDrawer" aria-hidden="true" inert>
         <div class="list-heading">
           <div>
             <h2 id="listTitle">全部题目</h2>
             <p id="listSummary">共 20 道题</p>
           </div>
-          <select id="difficultyFilter" aria-label="筛选难度">
-            <option value="all">全部难度</option>
-            <option value="基础">基础</option>
-            <option value="中等">中等</option>
-            <option value="进阶">进阶</option>
-          </select>
+          <div class="drawer-heading-actions">
+            <select id="difficultyFilter" aria-label="筛选难度">
+              <option value="all">全部难度</option>
+              <option value="基础">基础</option>
+              <option value="中等">中等</option>
+              <option value="进阶">进阶</option>
+            </select>
+            <button class="drawer-close" id="drawerClose" type="button" aria-label="收起题目列表">×</button>
+          </div>
         </div>
         <div class="question-list" id="questionList"></div>
       </div>
@@ -79,7 +87,7 @@
         <div class="empty-detail">
           <div class="empty-icon">PY</div>
           <h3>选择一道题开始练习</h3>
-          <p>左侧题目支持搜索和进度记录</p>
+          <p>点击顶部“选题”打开题目列表</p>
         </div>
       </article>
     </section>
