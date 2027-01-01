@@ -236,13 +236,29 @@ button { cursor: pointer; }
   font-family: Consolas, "Microsoft YaHei", monospace;
 }
 .answer-side textarea:focus { border-color: #9cacf1; }
-.answer-reference { max-height: 190px; overflow-y: auto; color: #505b70; line-height: 1.7; }
+.answer-reference { color: #505b70; line-height: 1.7; }
 .answer-reference[hidden] { display: none; }
-.reveal-answer {
-  width: 100%; height: 40px; border: 1px solid #aebcf2;
-  border-radius: 8px; background: #eef2ff; color: #4056a6;
-  font-weight: 700;
+.judge-result[hidden] { display: none; }
+.judge-banner {
+  margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line);
+  border-radius: 10px; background: #fff; display: flex;
+  justify-content: space-between; align-items: center; gap: 12px;
 }
+.judge-banner strong { font-size: 15px; }
+.judge-banner span { color: var(--muted); font-size: 13px; }
+.judge-banner.passed { border-color: #bde4d4; background: #f0fbf6; color: #147d5b; }
+.judge-banner.failed { border-color: #f0c6c2; background: #fff5f4; color: #b42318; }
+.judge-solution {
+  margin-top: 12px; border: 1px solid var(--line); border-radius: 11px;
+  padding: 16px; background: #fff; color: #505b70; line-height: 1.7;
+}
+.judge-solution h3 { margin: 0 0 10px; color: var(--text); font-size: 14px; }
+.judge-solution pre {
+  margin: 0; padding: 12px; border-radius: 8px; background: #f7f8fb;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: Consolas, "Microsoft YaHei", monospace;
+}
+.judge-solution p { margin: 12px 0 0; }
 .formula-image { max-width: 360px; width: 100%; display: block; margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; }
 .answer-reference pre {
   margin: 0; white-space: pre-wrap; font-family: Consolas, "Microsoft YaHei", monospace;
@@ -263,14 +279,12 @@ button { cursor: pointer; }
   background: #17223a; color: #edf2ff;
   font-family: Consolas, "Courier New", monospace; font-size: 13px; line-height: 1.55;
 }
-.run-pane { display: grid; grid-template-rows: 90px 1fr; min-width: 0; }
-.stdin-wrap { border-bottom: 1px solid var(--line); padding: 8px; }
-.stdin-wrap label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 5px; }
-.stdin-wrap textarea { width: 100%; height: 55px; resize: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px; outline: 0; }
+.run-pane { display: block; min-width: 0; }
 .output-wrap { padding: 8px; min-width: 0; }
 .output-wrap label { color: var(--muted); font-size: 11px; }
 .output {
-  height: 155px; margin: 5px 0 0; overflow: auto; white-space: pre-wrap;
+  min-height: 100px; max-height: 260px; margin: 5px 0 0; overflow: auto; white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: #475268; font-family: Consolas, monospace; font-size: 12px;
 }
 .output.error { color: #b42318; }
@@ -444,8 +458,6 @@ button { cursor: pointer; }
     border-bottom: 1px solid var(--line);
     font-size: 12px;
   }
-  .run-pane { grid-template-rows: 82px 170px; }
-  .stdin-wrap textarea { height: 48px; }
   .output { height: 120px; }
   .exam-overlay { padding: 0; }
   .exam-shell { width: 100vw; height: 100dvh; border-radius: 0; }

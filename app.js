@@ -15,18 +15,29 @@ const state = {
 
 const defaultData = () => ({
   completed: [],
-  code: {},
-  stdin: {}
+  code: {}
 });
 
 function loadData() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
     const restored = { ...defaultData(), ...stored };
+    let changed = false;
     if (Object.prototype.hasOwnProperty.call(restored, "drafts")) {
       delete restored.drafts;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(restored));
+      changed = true;
     }
+    if (Object.prototype.hasOwnProperty.call(restored, "stdin")) {
+      delete restored.stdin;
+      changed = true;
+    }
+    for (const question of window.QUESTION_BANK) {
+      if (question.starter !== undefined && restored.code[question.id] === question.starter) {
+        delete restored.code[question.id];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(STORAGE_KEY, JSON.stringify(restored));
     return restored;
   } catch {
     return defaultData();
@@ -155,8 +166,7 @@ function renderDetail(id) {
   const q = window.QUESTION_BANK.find((item) => item.id === id);
   if (!q) return;
   const isCompleted = data.completed.includes(id);
-  const code = data.code[id] !== undefined ? data.code[id] : q.starter;
-  const stdin = data.stdin[id] || "";
+  const code = data.code[id] || "";
 
   el.detailPanel.innerHTML = `
     <div class="detail-content">
@@ -184,43 +194,37 @@ function renderDetail(id) {
         </div>
       </section>
 
-      <section class="answer-card answer-only">
-        <div class="answer-side answer-reveal-side">
-          <button class="reveal-answer" type="button" data-id="${id}">显示参考答案与解析</button>
-          <div class="answer-reference" hidden>
-            <pre>${escapeHtml(q.answer)}</pre>
-            <p><b>解析：</b>${escapeHtml(q.explanation)}</p>
-          </div>
+      ${codeEditorTemplate(id, code)}
+      <section class="judge-result" data-id="${id}" hidden></section>
+      <section class="answer-card answer-only answer-reference" hidden>
+        <div class="answer-side">
+          <h3>本题参考答案与解析</h3>
+          <pre>${escapeHtml(q.answer)}</pre>
+          <p><b>解析：</b>${escapeHtml(q.explanation)}</p>
         </div>
       </section>
-
-      ${codeEditorTemplate(id, code, stdin)}
     </div>
   `;
 
   bindDetailEvents(id);
 }
 
-function codeEditorTemplate(id, code, stdin) {
+function codeEditorTemplate(id, code) {
   return `
     <section class="code-card">
       <div class="section-title">
-        Python 在线运行
+        Python 代码
         <div class="code-toolbar">
           <button class="secondary clear-code" data-id="${id}">清空代码</button>
-          <button class="run-code" data-id="${id}">运行代码</button>
+          <button class="run-code" data-id="${id}">提交判题</button>
         </div>
       </div>
       <div class="code-layout">
-        <textarea class="code-editor" data-id="${id}" spellcheck="false">${escapeHtml(code)}</textarea>
+        <textarea class="code-editor" data-id="${id}" spellcheck="false" placeholder="# 在此输入 Python 代码">${escapeHtml(code)}</textarea>
         <div class="run-pane">
-          <div class="stdin-wrap">
-            <label>标准输入（多行）</label>
-            <textarea class="stdin-input" data-id="${id}" spellcheck="false" placeholder="每行一个输入">${escapeHtml(stdin)}</textarea>
-          </div>
           <div class="output-wrap">
-            <label>运行输出</label>
-            <pre class="output" data-id="${id}">等待运行</pre>
+            <label>样例判题结果</label>
+            <pre class="output" data-id="${id}">编写代码后点击“提交判题”</pre>
           </div>
         </div>
       </div>
@@ -231,31 +235,22 @@ function codeEditorTemplate(id, code, stdin) {
 function bindDetailEvents(id) {
   document.querySelector(".complete-btn").addEventListener("click", (event) => toggleCompleted(event.currentTarget.dataset.id));
 
-  const revealButton = document.querySelector(".reveal-answer");
-  revealButton.addEventListener("click", () => {
-    const reference = document.querySelector(".answer-reference");
-    const shown = reference.hidden;
-    reference.hidden = !shown;
-    revealButton.textContent = shown ? "隐藏参考答案与解析" : "显示参考答案与解析";
-  });
-
   const code = document.querySelector(".code-editor");
   code.addEventListener("input", () => {
     data.code[id] = code.value;
     saveData();
   });
 
-  const stdin = document.querySelector(".stdin-input");
-  stdin.addEventListener("input", () => {
-    data.stdin[id] = stdin.value;
-    saveData();
-  });
-
-  document.querySelector(".run-code").addEventListener("click", () => runCode(id));
+  document.querySelector(".run-code").addEventListener("click", () => judgeCode(id));
   document.querySelector(".clear-code").addEventListener("click", () => {
     code.value = "";
     data.code[id] = "";
     saveData();
+    const output = document.querySelector(`.output[data-id="${id}"]`);
+    output.textContent = "编写代码后点击“提交判题”";
+    output.classList.remove("error");
+    document.querySelector(".judge-result").hidden = true;
+    document.querySelector(".answer-reference").hidden = true;
   });
 }
 
@@ -295,6 +290,54 @@ async function ensurePyodide(output) {
           throw new Error("Pyodide 主脚本未正确加载");
         }
         state.pyodide = await window.loadPyodide({ indexURL: cdn.index });
+        await state.pyodide.runPythonAsync(`
+import contextlib, io, json, os, shutil, sys, traceback
+
+def _practice_execute(source, input_text):
+    output = io.StringIO()
+    errors = io.StringIO()
+    original_stdin = sys.stdin
+    try:
+        sys.stdin = io.StringIO(input_text)
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            exec(compile(source, "<submission>", "exec"), {})
+        return {"ok": True, "stdout": output.getvalue(), "stderr": errors.getvalue()}
+    except BaseException:
+        return {"ok": False, "stdout": output.getvalue(), "stderr": errors.getvalue(), "error": traceback.format_exc()}
+    finally:
+        sys.stdin = original_stdin
+
+def _practice_prepare(files_json, directories_json, outputs_json):
+    files = json.loads(files_json)
+    directories = json.loads(directories_json)
+    outputs = json.loads(outputs_json)
+    paths = set(files) | set(directories) | set(outputs)
+    if any(path.startswith("C:/") for path in paths):
+        paths.add("C:/")
+    for path in sorted(paths, key=len, reverse=True):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    for path in directories:
+        os.makedirs(path, exist_ok=True)
+    for path, content in files.items():
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as file:
+            file.write(content)
+
+def _practice_read_outputs(paths_json):
+    result = {}
+    for path in json.loads(paths_json):
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as file:
+                result[path] = file.read()
+        else:
+            result[path] = None
+    return json.dumps(result, ensure_ascii=False)
+`);
         return state.pyodide;
       } catch (error) {
         lastError = error;
@@ -325,44 +368,144 @@ function loadScript(src) {
   });
 }
 
-async function runCode(id, outputElement) {
-  let output = outputElement;
-  if (!output) output = document.querySelector(`.output[data-id="${id}"]`);
-  if (!output) return;
+async function callPythonJson(py, expression) {
+  const proxy = await py.runPythonAsync(`json.dumps(${expression}, ensure_ascii=False)`);
+  const jsonText = typeof proxy === "string" ? proxy : proxy.toJs();
+  if (proxy && typeof proxy.destroy === "function") proxy.destroy();
+  return JSON.parse(jsonText);
+}
 
-  const code = document.querySelector(`.code-editor[data-id="${id}"]`);
-  const stdin = document.querySelector(`.stdin-input[data-id="${id}"]`);
+function pythonString(value) {
+  if (typeof value === "string") return value;
+  const result = value.toJs();
+  if (typeof value.destroy === "function") value.destroy();
+  return result;
+}
+
+async function prepareTestCase(py, testCase) {
+  await py.runPythonAsync(
+    `_practice_prepare(${JSON.stringify(JSON.stringify(testCase.files || {}))},` +
+    `${JSON.stringify(JSON.stringify(testCase.directories || []))},` +
+    `${JSON.stringify(JSON.stringify(testCase.outputFiles || []))})`
+  );
+}
+
+async function executeTestProgram(py, source, input) {
+  return callPythonJson(
+    py,
+    `_practice_execute(${JSON.stringify(source)}, ${JSON.stringify(input || "")})`
+  );
+}
+
+function normalizeJudgeText(value) {
+  return String(value || "").replace(/\r\n/g, "\n").trim();
+}
+
+function renderJudgeResult(id, passed, messages, title, summary) {
+  const output = document.querySelector(`.output[data-id="${id}"]`);
+  const result = document.querySelector(`.judge-result[data-id="${id}"]`);
+  output.classList.toggle("error", !passed);
+  output.textContent = messages.join("\n");
+  result.innerHTML = `
+    <div class="judge-banner ${passed ? "passed" : "failed"}">
+      <strong>${passed ? "🎉 判题通过" : escapeHtml(title || "❌ 判题未通过")}</strong>
+      <span>${escapeHtml(summary || (passed ? "所有示例测试均通过。" : "请根据测试结果修改代码后重新提交。"))}</span>
+    </div>
+  `;
+  result.hidden = false;
+}
+
+async function judgeCode(id) {
+  const question = window.QUESTION_BANK.find((item) => item.id === id);
+  const editor = document.querySelector(`.code-editor[data-id="${id}"]`);
+  const output = document.querySelector(`.output[data-id="${id}"]`);
+  const result = document.querySelector(`.judge-result[data-id="${id}"]`);
+  if (!question || !editor || !output || !result) return;
+
+  const source = editor.value;
+  const submitButton = document.querySelector(".run-code");
+  const solution = document.querySelector(".answer-reference");
   output.classList.remove("error");
+  result.hidden = true;
+  output.textContent = source.trim() ? "正在准备样例并判题..." : "代码为空，请先编写代码再提交。";
+  submitButton.disabled = true;
 
   let py;
+  let passed = false;
+  const messages = [];
   try {
-    output.textContent = "正在加载 Python 环境...";
-    py = await ensurePyodide(output);
+    if (!source.trim()) {
+      messages.push("代码为空，请先编写代码再提交。");
+    } else {
+      py = await ensurePyodide(output);
+      const testCases = question.testCases || [{ input: "" }];
+      const results = [];
+      for (let index = 0; index < testCases.length; index += 1) {
+        const testCase = testCases[index];
+        await prepareTestCase(py, testCase);
+        const expected = await executeTestProgram(py, question.answer, testCase.input);
+        const expectedFilesProxy = await py.runPythonAsync(
+          `_practice_read_outputs(${JSON.stringify(JSON.stringify(testCase.outputFiles || []))})`
+        );
+        const expectedFiles = JSON.parse(pythonString(expectedFilesProxy));
+
+        await prepareTestCase(py, testCase);
+        const actual = await executeTestProgram(py, source, testCase.input);
+        const actualFilesProxy = await py.runPythonAsync(
+          `_practice_read_outputs(${JSON.stringify(JSON.stringify(testCase.outputFiles || []))})`
+        );
+        const actualFiles = JSON.parse(pythonString(actualFilesProxy));
+
+        let casePassed = expected.ok && actual.ok &&
+          normalizeJudgeText(actual.stdout) === normalizeJudgeText(expected.stdout);
+        let reason = "";
+        if (!expected.ok) {
+          reason = "题库参考答案执行失败，暂时无法判题。";
+        } else if (!actual.ok) {
+          reason = actual.error || actual.stderr || "程序运行失败。";
+        } else if (normalizeJudgeText(actual.stdout) !== normalizeJudgeText(expected.stdout)) {
+          reason = `输出不匹配\n期望：\n${expected.stdout || "（无输出）"}\n实际：\n${actual.stdout || "（无输出）"}`;
+        }
+
+        for (const path of testCase.outputFiles || []) {
+          if (normalizeJudgeText(actualFiles[path]) !== normalizeJudgeText(expectedFiles[path])) {
+            casePassed = false;
+            reason += `${reason ? "\n" : ""}文件 ${path} 内容不匹配`;
+          }
+        }
+
+        results.push({ passed: casePassed, reason });
+      }
+
+      passed = results.every((item) => item.passed);
+      results.forEach((item, index) => {
+        messages.push(`样例 ${index + 1}：${item.passed ? "通过" : "未通过"}`);
+        if (!item.passed && item.reason) messages.push(item.reason);
+      });
+    }
+
+    renderJudgeResult(id, passed, messages);
+    solution.hidden = false;
+    if (passed && !data.completed.includes(id)) {
+      data.completed.push(id);
+      saveData();
+      renderList();
+      document.querySelector(".complete-btn").classList.add("active");
+      document.querySelector(".complete-btn").textContent = "✓ 已完成";
+    }
   } catch (error) {
     output.classList.add("error");
-    output.textContent = error.message;
-    return;
-  }
-
-  const source = code ? code.value : "";
-  const inputs = stdin ? stdin.value : "";
-  output.textContent = "运行中...";
-
-  try {
-    await py.runPythonAsync(`
-import sys, io
-sys.stdin = io.StringIO(${JSON.stringify(inputs)})
-sys.stdout = io.StringIO()
-sys.stderr = io.StringIO()
-`);
-    await py.runPythonAsync(source);
-    const stdout = await py.runPythonAsync("sys.stdout.getvalue()");
-    const stderr = await py.runPythonAsync("sys.stderr.getvalue()");
-    const result = [stdout, stderr].filter(Boolean).join("");
-    output.textContent = result || "运行成功（无输出）";
-  } catch (error) {
-    output.classList.add("error");
-    output.textContent = String(error);
+    output.textContent = error.message || String(error);
+    result.innerHTML = `
+      <div class="judge-banner failed">
+        <strong>判题中断</strong>
+        <span>运行环境暂不可用；参考答案与解析已显示。</span>
+      </div>
+    `;
+    result.hidden = false;
+    solution.hidden = false;
+  } finally {
+    submitButton.disabled = false;
   }
 }
 
